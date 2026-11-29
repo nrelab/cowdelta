@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum BDiffError {
+pub enum CowDeltaError {
     #[error("I/O error on '{path}': {source}")]
     IoPath {
         path: PathBuf,
@@ -16,7 +16,7 @@ pub enum BDiffError {
     #[error("serialization error: {0}")]
     Serialization(#[from] bincode::Error),
 
-    #[error("invalid bdiff format: {0}")]
+    #[error("invalid cowdelta format: {0}")]
     InvalidFormat(String),
 
     #[error("unsafe file state in '{path}' at offset {offset:#x}: {reason}")]
@@ -43,10 +43,10 @@ pub enum BDiffError {
     InvalidArgument(String),
 }
 
-pub type Result<T> = std::result::Result<T, BDiffError>;
+pub type Result<T> = std::result::Result<T, CowDeltaError>;
 
-pub fn io_ctx(path: impl Into<PathBuf>, source: std::io::Error) -> BDiffError {
-    BDiffError::IoPath {
+pub fn io_ctx(path: impl Into<PathBuf>, source: std::io::Error) -> CowDeltaError {
+    CowDeltaError::IoPath {
         path: path.into(),
         source,
     }

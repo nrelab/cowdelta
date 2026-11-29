@@ -1,9 +1,10 @@
-use crate::error::{BDiffError, Result};
+use crate::error::{CowDeltaError, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
-pub const MAGIC_V1: &[u8; 8] = b"BDIFFv1\0";
-pub const MAGIC_V2: &[u8; 8] = b"BDIFFv2\0";
+/// Legacy v1 magic written by early bdiff prototypes; still accepted on read.
+pub const LEGACY_MAGIC_V1: &[u8; 8] = b"BDIFFv1\0";
+pub const MAGIC_V2: &[u8; 8] = b"COWDv2\0\0";
 pub const BLOCK_SIZE: usize = 4096;
 pub const MAX_OPS_LIMIT: usize = 10_000_000;
 
@@ -63,7 +64,7 @@ struct LegacyHeaderV1 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BDiffHeader {
+pub struct CowDeltaHeader {
     pub magic: [u8; 8],
     pub version: u16,
     pub compression: CompressionKind,
@@ -76,7 +77,7 @@ pub struct BDiffHeader {
     pub ops: Vec<DiffOp>,
 }
 
-impl BDiffHeader {
+impl CowDeltaHeader {
     #[allow(clippy::too_many_arguments)]
     pub fn new_v2(
         compression: CompressionKind,
@@ -142,20 +143,20 @@ impl BDiffHeader {
         if &magic == MAGIC_V2 {
             let header: Self = bincode::deserialize_from(&mut buf)?;
             if header.magic != *MAGIC_V2 || header.version != 2 {
-                return Err(BDiffError::InvalidFormat("corrupt v2 header".into()));
+                return Err(CowDeltaError::InvalidFormat("corrupt v2 header".into()));
             }
             if header.ops.len() > MAX_OPS_LIMIT {
-                return Err(BDiffError::InvalidFormat(format!(
+                return Err(CowDeltaError::InvalidFormat(format!(
                     "ops count {} exceeds safety limit",
                     header.ops.len()
                 )));
             }
             let payload_offset = header.payload_offset()?;
             Ok((header, payload_offset))
-        } else if &magic == MAGIC_V1 {
+        } else if &magic == LEGACY_MAGIC_V1 {
             let v1: LegacyHeaderV1 = bincode::deserialize_from(&mut buf)?;
             if v1.ranges.len() > MAX_OPS_LIMIT {
-                return Err(BDiffError::InvalidFormat(format!(
+                return Err(CowDeltaError::InvalidFormat(format!(
                     "v1 range count {} exceeds safety limit",
                     v1.ranges.len()
                 )));
@@ -170,7 +171,7 @@ impl BDiffHeader {
 
             Ok((
                 Self {
-                    magic: *MAGIC_V1,
+                    magic: *LEGACY_MAGIC_V1,
                     version: 1,
                     compression: CompressionKind::None,
                     block_size: BLOCK_SIZE as u32,
@@ -184,18 +185,18 @@ impl BDiffHeader {
                 payload_offset,
             ))
         } else {
-            Err(BDiffError::InvalidFormat(
-                "unrecognized magic bytes (expected BDIFFv1 or BDIFFv2)".into(),
+            Err(CowDeltaError::InvalidFormat(
+                "unrecognized magic bytes (expected COWDv2 or legacy BDIFFv1)".into(),
             ))
         }
     }
 }
 
-pub fn is_bdiff_file(reader: &mut (impl Read + Seek)) -> bool {
+pub fn is_cowdelta_file(reader: &mut (impl Read + Seek)) -> bool {
     let mut magic = [0u8; 8];
     let ok = reader.seek(SeekFrom::Start(0)).is_ok() && reader.read_exact(&mut magic).is_ok();
     let _ = reader.seek(SeekFrom::Start(0));
-    ok && (&magic == MAGIC_V1 || &magic == MAGIC_V2)
+    ok && (&magic == LEGACY_MAGIC_V1 || &magic == MAGIC_V2)
 }
 
 pub fn align_up(value: u64, align: u64) -> u64 {

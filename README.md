@@ -1,8 +1,8 @@
-# cowdelta / bdiff
+# cowdelta
 
 Block-level file diff tool for copy-on-write (CoW) filesystems. Produces compact
-`.bdiff` files that capture only the regions of a target file that differ from a
-base file, then reconstructs the target byte-for-byte on apply.
+`.cowdelta` files that capture only the regions of a target file that differ
+from a base file, then reconstructs the target byte-for-byte on apply.
 
 ## Features
 
@@ -13,9 +13,9 @@ base file, then reconstructs the target byte-for-byte on apply.
 - **Sparse-aware** — holes in the target are stored as `Hole` ops and restored
   with `fallocate(FALLOC_FL_PUNCH_HOLE)` (zero-fill fallback), so sparse files
   stay sparse.
-- **BDIFFv2 format** — magic-detected, explicit `Data`/`Hole` range kinds,
+- **COWDv2 format** — magic-detected, explicit `Data`/`Hole` range kinds,
   optional zstd payload compression, and BLAKE3 checksums for base, target, and
-  payload. v1 files remain readable.
+  payload. Legacy `BDIFFv1` files remain readable.
 - **Atomic apply** — output is written to a temp file in the destination
   directory and `persist`ed only after fsync and optional hash verification.
 - **Integrity tooling** — `verify` checks payload/base/target hashes;
@@ -26,19 +26,19 @@ base file, then reconstructs the target byte-for-byte on apply.
 
 ```sh
 # Create a diff (base is optional)
-bdiff create [--base base.bin] [--mode auto|fiemap|content] \
+cowdelta create [--base base.bin] [--mode auto|fiemap|content] \
     [--compress none|zstd] [--block-size 4096] [--no-hash] [--dry-run] [-f] \
-    out.bdiff target.bin
+    out.cowdelta target.bin
 
 # Reconstruct the target (atomically)
-bdiff apply [--base base.bin] [--no-verify] [--dry-run] [-f] \
-    in.bdiff target.bin
+cowdelta apply [--base base.bin] [--no-verify] [--dry-run] [-f] \
+    in.cowdelta target.bin
 
 # Verify diff integrity and optional base/target hashes
-bdiff verify [--base base.bin] [--target target.bin] in.bdiff
+cowdelta verify [--base base.bin] [--target target.bin] in.cowdelta
 
-# Inspect a bdiff file or raw extents of a regular file
-bdiff view [--offset 0x... --window 1048576] [--json] input
+# Inspect a cowdelta file or raw extents of a regular file
+cowdelta view [--offset 0x... --window 1048576] [--json] input
 ```
 
 Typical reflink workflow on btrfs/xfs:
@@ -46,8 +46,8 @@ Typical reflink workflow on btrfs/xfs:
 ```sh
 cp --reflink=always base.bin target.bin   # or FICLONE
 # ... modify target.bin ...
-bdiff create --base base.bin delta.bdiff target.bin
-bdiff apply --base base.bin delta.bdiff restored.bin
+cowdelta create --base base.bin delta.cowdelta target.bin
+cowdelta apply --base base.bin delta.cowdelta restored.bin
 cmp target.bin restored.bin               # identical
 ```
 

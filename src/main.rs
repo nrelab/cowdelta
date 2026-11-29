@@ -53,7 +53,7 @@ impl From<CompressionArg> for CompressionKind {
 enum Commands {
     /// Create a block-level diff between target and optional base
     Create {
-        bdiff_output: PathBuf,
+        diff_output: PathBuf,
         target_file: PathBuf,
         #[arg(long)]
         base: Option<PathBuf>,
@@ -72,7 +72,7 @@ enum Commands {
     },
     /// Apply a block-level diff atomically to recreate target
     Apply {
-        bdiff_input: PathBuf,
+        diff_input: PathBuf,
         target_file: PathBuf,
         #[arg(long)]
         base: Option<PathBuf>,
@@ -83,9 +83,9 @@ enum Commands {
         #[arg(long, short)]
         force: bool,
     },
-    /// Verify integrity of a bdiff file (and optionally base/target hashes)
+    /// Verify integrity of a cowdelta file (and optionally base/target hashes)
     Verify {
-        bdiff_input: PathBuf,
+        diff_input: PathBuf,
         #[arg(long)]
         base: Option<PathBuf>,
         #[arg(long)]
@@ -106,14 +106,14 @@ enum Commands {
 fn parse_hex_offset(s: &str) -> error::Result<u64> {
     let cleaned = s.trim_start_matches("0x").trim_start_matches("0X");
     u64::from_str_radix(cleaned, 16)
-        .map_err(|e| error::BDiffError::InvalidArgument(format!("invalid hex offset '{s}': {e}")))
+        .map_err(|e| error::CowDeltaError::InvalidArgument(format!("invalid hex offset '{s}': {e}")))
 }
 
 fn main() {
     let cli = Cli::parse();
     let res = match cli.command {
         Commands::Create {
-            bdiff_output,
+            diff_output,
             target_file,
             base,
             mode,
@@ -123,7 +123,7 @@ fn main() {
             dry_run,
             force,
         } => create_diff(CreateOptions {
-            output: bdiff_output,
+            output: diff_output,
             target: target_file,
             base,
             strategy: mode.into(),
@@ -134,14 +134,14 @@ fn main() {
             force,
         }),
         Commands::Apply {
-            bdiff_input,
+            diff_input,
             target_file,
             base,
             no_verify,
             dry_run,
             force,
         } => apply_diff(ApplyOptions {
-            input: bdiff_input,
+            input: diff_input,
             target: target_file,
             base,
             verify_hashes: !no_verify,
@@ -149,11 +149,11 @@ fn main() {
             force,
         }),
         Commands::Verify {
-            bdiff_input,
+            diff_input,
             base,
             target,
         } => verify_diff(VerifyOptions {
-            input: bdiff_input,
+            input: diff_input,
             base,
             target,
         }),

@@ -3,12 +3,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn bdiff_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_bdiff"))
+fn cowdelta_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_cowdelta"))
 }
 
 fn tmpdir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bdiff-test-{}-{}", tag, std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cowdelta-test-{}-{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -44,7 +44,7 @@ fn content_mode_roundtrip_with_base() {
     let dir = tmpdir("roundtrip");
     let base = dir.join("base.bin");
     let target = dir.join("target.bin");
-    let diff = dir.join("out.bdiff");
+    let diff = dir.join("out.cowdelta");
     let applied = dir.join("applied.bin");
 
     let base_data = pattern(1 << 20, 1);
@@ -57,15 +57,15 @@ fn content_mode_roundtrip_with_base() {
     write_file(&base, &base_data);
     write_file(&target, &target_data);
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--base", base.to_str().unwrap(),
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "apply", "--base", base.to_str().unwrap(),
         diff.to_str().unwrap(), applied.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "verify", "--base", base.to_str().unwrap(), "--target", applied.to_str().unwrap(),
         diff.to_str().unwrap(),
     ]));
@@ -78,17 +78,17 @@ fn content_mode_roundtrip_with_base() {
 fn unaligned_size_roundtrip() {
     let dir = tmpdir("unaligned");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     let data = pattern(5000, 9); // not block-aligned
     write_file(&target, &data);
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--no-hash",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
     ]));
 
@@ -100,7 +100,7 @@ fn unaligned_size_roundtrip() {
 fn sparse_zero_regions_become_holes() {
     let dir = tmpdir("sparse");
     let target = dir.join("s.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     // 1 MiB file: first 4 KiB data, rest zeros (sparse-looking via set_len)
@@ -110,11 +110,11 @@ fn sparse_zero_regions_become_holes() {
     f.sync_all().unwrap();
     drop(f);
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--no-hash",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
     ]));
 
@@ -129,18 +129,18 @@ fn sparse_zero_regions_become_holes() {
 fn apply_refuses_existing_target_without_force() {
     let dir = tmpdir("exists");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     write_file(&target, &pattern(8192, 1));
     write_file(&applied, b"pre-existing");
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--no-hash",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
 
-    let out = bdiff_bin()
+    let out = cowdelta_bin()
         .args(["apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap()])
         .output()
         .unwrap();
@@ -155,19 +155,19 @@ fn wrong_base_is_rejected() {
     let base = dir.join("base.bin");
     let wrong_base = dir.join("wrong.bin");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     write_file(&base, &pattern(65536, 1));
     write_file(&wrong_base, &pattern(65536, 2));
     write_file(&target, &pattern(65536, 3));
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--base", base.to_str().unwrap(),
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
 
-    let out = bdiff_bin()
+    let out = cowdelta_bin()
         .args([
             "apply", "--base", wrong_base.to_str().unwrap(),
             diff.to_str().unwrap(), applied.to_str().unwrap(),
@@ -180,22 +180,22 @@ fn wrong_base_is_rejected() {
 }
 
 #[test]
-fn view_detects_bdiff_by_magic_and_json_works() {
+fn view_detects_cowdelta_by_magic_and_json_works() {
     let dir = tmpdir("view");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
 
     write_file(&target, &pattern(32768, 5));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--no-hash",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
 
-    // File has no .bdiff extension requirement; magic detection should kick in.
+    // File has no .cowdelta extension requirement; magic detection should kick in.
     let renamed = dir.join("payload.bin");
     fs::rename(&diff, &renamed).unwrap();
 
-    let out = bdiff_bin()
+    let out = cowdelta_bin()
         .args(["view", "--json", renamed.to_str().unwrap()])
         .output()
         .unwrap();
@@ -210,15 +210,15 @@ fn view_detects_bdiff_by_magic_and_json_works() {
 fn zstd_compressed_roundtrip() {
     let dir = tmpdir("zstd");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     write_file(&target, &pattern(1 << 19, 11));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "content", "--compress", "zstd",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "apply", diff.to_str().unwrap(), applied.to_str().unwrap(),
     ]));
     assert_eq!(read_file(&applied), pattern(1 << 19, 11));
@@ -229,10 +229,10 @@ fn zstd_compressed_roundtrip() {
 fn dry_run_writes_nothing() {
     let dir = tmpdir("dryrun");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     write_file(&target, &pattern(4096, 1));
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--dry-run", "--mode", "content", "--no-hash",
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
@@ -249,7 +249,7 @@ fn fiemap_mode_punched_hole_roundtrip() {
     let dir = tmpdir("fiemap");
     let base = dir.join("base.bin");
     let target = dir.join("t.bin");
-    let diff = dir.join("d.bdiff");
+    let diff = dir.join("d.cowdelta");
     let applied = dir.join("a.bin");
 
     let base_data = pattern(1 << 20, 4);
@@ -286,11 +286,11 @@ fn fiemap_mode_punched_hole_roundtrip() {
     }
     drop(f);
 
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "create", "--mode", "auto", "--base", base.to_str().unwrap(),
         diff.to_str().unwrap(), target.to_str().unwrap(),
     ]));
-    run_ok(bdiff_bin().args([
+    run_ok(cowdelta_bin().args([
         "apply", "--base", base.to_str().unwrap(),
         diff.to_str().unwrap(), applied.to_str().unwrap(),
     ]));

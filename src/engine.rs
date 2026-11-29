@@ -1,7 +1,7 @@
 use crate::diff::{compute_diff_ops, DiffStrategy};
-use crate::error::{io_ctx, BDiffError, Result};
+use crate::error::{io_ctx, CowDeltaError, Result};
 use crate::format::{
-    format_size, hex_hash, is_bdiff_file, BDiffHeader, CompressionKind, DiffOp, RangeKind,
+    format_size, hex_hash, is_cowdelta_file, CowDeltaHeader, CompressionKind, DiffOp, RangeKind,
 };
 use crate::fs_ops::{
     clone_or_copy_base, copy_range_resilient, hash_file, punch_hole_or_zero, read_exact_at_retry,
@@ -51,7 +51,7 @@ pub struct ViewOptions {
 
 pub fn create_diff(opts: CreateOptions) -> Result<()> {
     if !opts.dry_run && opts.output.exists() && !opts.force {
-        return Err(BDiffError::TargetExists(opts.output));
+        return Err(CowDeltaError::TargetExists(opts.output));
     }
 
     let target_file = File::open(&opts.target).map_err(|e| io_ctx(&opts.target, e))?;
@@ -123,7 +123,7 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
         None
     };
 
-    let mut header = BDiffHeader::new_v2(
+    let mut header = CowDeltaHeader::new_v2(
         opts.compression,
         opts.block_size,
         target_size,
@@ -162,7 +162,7 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
     tmp.persist(&opts.output)
         .map_err(|e| io_ctx(&opts.output, e.error))?;
 
-    println!("Created bdiff at {}", opts.output.display());
+    println!("Created cowdelta diff at {}", opts.output.display());
     Ok(())
 }
 
@@ -235,18 +235,18 @@ fn stream_range(
 
 pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
     if !opts.dry_run && opts.target.exists() && !opts.force {
-        return Err(BDiffError::TargetExists(opts.target));
+        return Err(CowDeltaError::TargetExists(opts.target));
     }
 
     let mut diff_in = File::open(&opts.input).map_err(|e| io_ctx(&opts.input, e))?;
-    let (header, payload_offset) = BDiffHeader::read_from(&mut diff_in)?;
+    let (header, payload_offset) = CowDeltaHeader::read_from(&mut diff_in)?;
 
     if let Some(base_path) = &opts.base {
         let base_file = File::open(base_path).map_err(|e| io_ctx(base_path, e))?;
         let actual_len = base_file.metadata().map_err(|e| io_ctx(base_path, e))?.len();
         if let Some(expected_len) = header.base_size {
             if actual_len != expected_len {
-                return Err(BDiffError::BaseSizeMismatch {
+                return Err(CowDeltaError::BaseSizeMismatch {
                     expected: expected_len,
                     actual: actual_len,
                 });
@@ -256,7 +256,7 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
             if let Some(expected_hash) = header.base_hash {
                 let actual_hash = hash_file(&base_file, actual_len)?;
                 if actual_hash != expected_hash {
-                    return Err(BDiffError::ChecksumMismatch {
+                    return Err(CowDeltaError::ChecksumMismatch {
                         kind: "base",
                         expected: hex_hash(&expected_hash),
                         actual: hex_hash(&actual_hash),
@@ -311,7 +311,7 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
     if opts.verify_hashes {
         if let (Some(expected), Some(actual)) = (header.payload_hash, actual_payload_hash) {
             if actual != expected {
-                return Err(BDiffError::ChecksumMismatch {
+                return Err(CowDeltaError::ChecksumMismatch {
                     kind: "payload",
                     expected: hex_hash(&expected),
                     actual: hex_hash(&actual),
@@ -321,7 +321,7 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
         if let Some(expected_target) = header.target_hash {
             let actual_target = hash_file(tmp.as_file(), header.target_size)?;
             if actual_target != expected_target {
-                return Err(BDiffError::ChecksumMismatch {
+                return Err(CowDeltaError::ChecksumMismatch {
                     kind: "target",
                     expected: hex_hash(&expected_target),
                     actual: hex_hash(&actual_target),
@@ -405,7 +405,7 @@ fn read_and_apply_stream<R: Read>(
 
 pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
     let mut diff_in = File::open(&opts.input).map_err(|e| io_ctx(&opts.input, e))?;
-    let (header, payload_offset) = BDiffHeader::read_from(&mut diff_in)?;
+    let (header, payload_offset) = CowDeltaHeader::read_from(&mut diff_in)?;
 
     diff_in.seek(SeekFrom::Start(payload_offset))?;
     let expected_data_len: u64 = header
@@ -434,7 +434,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
     if let Some(expected_payload) = header.payload_hash {
         let actual = *hasher.finalize().as_bytes();
         if actual != expected_payload {
-            return Err(BDiffError::ChecksumMismatch {
+            return Err(CowDeltaError::ChecksumMismatch {
                 kind: "payload",
                 expected: hex_hash(&expected_payload),
                 actual: hex_hash(&actual),
@@ -447,7 +447,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
         let base_len = base_file.metadata().map_err(|e| io_ctx(base_path, e))?.len();
         if let Some(expected_len) = header.base_size {
             if base_len != expected_len {
-                return Err(BDiffError::BaseSizeMismatch {
+                return Err(CowDeltaError::BaseSizeMismatch {
                     expected: expected_len,
                     actual: base_len,
                 });
@@ -456,7 +456,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
         if let Some(expected_hash) = header.base_hash {
             let actual = hash_file(&base_file, base_len)?;
             if actual != expected_hash {
-                return Err(BDiffError::ChecksumMismatch {
+                return Err(CowDeltaError::ChecksumMismatch {
                     kind: "base",
                     expected: hex_hash(&expected_hash),
                     actual: hex_hash(&actual),
@@ -472,7 +472,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
             .map_err(|e| io_ctx(target_path, e))?
             .len();
         if target_len != header.target_size {
-            return Err(BDiffError::InvalidFormat(format!(
+            return Err(CowDeltaError::InvalidFormat(format!(
                 "target size mismatch: expected {}, got {}",
                 header.target_size, target_len
             )));
@@ -480,7 +480,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
         if let Some(expected_hash) = header.target_hash {
             let actual = hash_file(&target_file, target_len)?;
             if actual != expected_hash {
-                return Err(BDiffError::ChecksumMismatch {
+                return Err(CowDeltaError::ChecksumMismatch {
                     kind: "target",
                     expected: hex_hash(&expected_hash),
                     actual: hex_hash(&actual),
@@ -490,7 +490,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
     }
 
     println!(
-        "Verification OK: v{} bdiff ({} payload verified)",
+        "Verification OK: v{} cowdelta ({} payload verified)",
         header.version,
         format_size(expected_data_len)
     );
@@ -512,8 +512,8 @@ struct ViewJson {
 pub fn view_file(opts: ViewOptions) -> Result<()> {
     let mut file = File::open(&opts.input).map_err(|e| io_ctx(&opts.input, e))?;
 
-    if is_bdiff_file(&mut file) {
-        let (header, _) = BDiffHeader::read_from(&mut file)?;
+    if is_cowdelta_file(&mut file) {
+        let (header, _) = CowDeltaHeader::read_from(&mut file)?;
         let filtered_ops: Vec<DiffOp> = match opts.offset {
             Some(off) => {
                 let lo = off.saturating_sub(opts.window);
@@ -555,12 +555,12 @@ pub fn view_file(opts: ViewOptions) -> Result<()> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&out)
-                    .map_err(|e| BDiffError::InvalidFormat(e.to_string()))?
+                    .map_err(|e| CowDeltaError::InvalidFormat(e.to_string()))?
             );
             return Ok(());
         }
 
-        println!("BDiff File: {}", opts.input.display());
+        println!("CowDelta File: {}", opts.input.display());
         println!(
             "Format: v{} | Compression: {:?} | Block size: {} B",
             header.version, header.compression, header.block_size

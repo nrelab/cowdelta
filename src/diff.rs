@@ -1,4 +1,4 @@
-use crate::error::{io_ctx, BDiffError, Result};
+use crate::error::{io_ctx, CowDeltaError, Result};
 use crate::format::DiffOp;
 use crate::fs_ops::{read_exact_at_retry, same_filesystem, sync_file};
 use fiemap::{FiemapExtent, FiemapExtentFlags, FiemapExtentFlags as Flags};
@@ -172,7 +172,7 @@ fn compute_fiemap_ops(
     validate_extents(&target_raw, target_path)?;
 
     if has_inline_or_tail(&target_raw) {
-        return Err(BDiffError::InvalidFormat(format!(
+        return Err(CowDeltaError::InvalidFormat(format!(
             "'{}' contains inline/tail extents; use --mode content or auto",
             target_path.display()
         )));
@@ -180,7 +180,7 @@ fn compute_fiemap_ops(
 
     let base_raw = if let Some((base_file, base_path, _)) = base {
         if !same_filesystem(target, base_file)? {
-            return Err(BDiffError::InvalidArgument(
+            return Err(CowDeltaError::InvalidArgument(
                 "fiemap mode requires target and base to reside on the same filesystem".into(),
             ));
         }
@@ -188,7 +188,7 @@ fn compute_fiemap_ops(
         let ext = read_fiemap(base_path)?;
         validate_extents(&ext, base_path)?;
         if has_inline_or_tail(&ext) {
-            return Err(BDiffError::InvalidFormat(format!(
+            return Err(CowDeltaError::InvalidFormat(format!(
                 "'{}' contains inline/tail extents; use --mode content or auto",
                 base_path.display()
             )));
@@ -232,7 +232,7 @@ fn validate_extents(extents: &[FiemapExtent], path: &Path) -> Result<()> {
     for extent in extents {
         for (flag, reason) in unsafe_flags {
             if extent.fe_flags.contains(flag) {
-                return Err(BDiffError::UnsafeExtent {
+                return Err(CowDeltaError::UnsafeExtent {
                     path: path.to_path_buf(),
                     offset: extent.fe_logical,
                     reason: reason.to_string(),
