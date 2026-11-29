@@ -99,62 +99,51 @@ pub fn copy_range_resilient(
     mut dst_offset: Option<&mut i64>,
     length: u64,
 ) -> Result<u64> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut copied_total = 0u64;
+    #[cfg(target_os = "linux")]
+    {
+        let mut copied_total = 0u64;
 
-    while copied_total < length {
-        let chunk = (length - copied_total).min(usize::MAX as u64) as usize;
-
-        #[cfg(target_os = "linux")]
-        match copy_file_range(
-            src,
-            src_offset.as_deref_mut(),
-            dst,
-            dst_offset.as_deref_mut(),
-            chunk,
-        ) {
-            Ok(0) => {
-                return Err(std::io::Error::new(
-                    ErrorKind::UnexpectedEof,
-                    format!(
-                        "unexpected EOF during copy_file_range: copied {copied_total}/{length}"
-                    ),
-                )
-                .into());
-            }
-            Ok(n) => {
-                copied_total += n as u64;
-                continue;
-            }
-            Err(Errno::EINTR) => continue,
-            Err(Errno::EXDEV | Errno::EOPNOTSUPP | Errno::ENOSYS | Errno::EINVAL) => {
-                return copy_fallback(
-                    src,
-                    src_offset,
-                    dst,
-                    dst_offset,
-                    length - copied_total,
-                    copied_total,
-                );
-            }
-            Err(e) => return Err(std::io::Error::from(e).into()),
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = chunk;
-            return copy_fallback(
+        while copied_total < length {
+            let chunk = (length - copied_total).min(usize::MAX as u64) as usize;
+            match copy_file_range(
                 src,
-                src_offset,
+                src_offset.as_deref_mut(),
                 dst,
-                dst_offset,
-                length - copied_total,
-                copied_total,
-            );
+                dst_offset.as_deref_mut(),
+                chunk,
+            ) {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        ErrorKind::UnexpectedEof,
+                        format!(
+                            "unexpected EOF during copy_file_range: copied {copied_total}/{length}"
+                        ),
+                    )
+                    .into());
+                }
+                Ok(n) => copied_total += n as u64,
+                Err(Errno::EINTR) => continue,
+                Err(Errno::EXDEV | Errno::EOPNOTSUPP | Errno::ENOSYS | Errno::EINVAL) => {
+                    return copy_fallback(
+                        src,
+                        src_offset,
+                        dst,
+                        dst_offset,
+                        length - copied_total,
+                        copied_total,
+                    );
+                }
+                Err(e) => return Err(std::io::Error::from(e).into()),
+            }
         }
+
+        Ok(copied_total)
     }
 
-    Ok(copied_total)
+    #[cfg(not(target_os = "linux"))]
+    {
+        copy_fallback(src, src_offset, dst, dst_offset, length, 0)
+    }
 }
 
 fn copy_fallback(

@@ -1,8 +1,44 @@
 # cowdelta
 
+[![CI](https://github.com/nrelab/cowdelta/actions/workflows/ci.yml/badge.svg)](https://github.com/nrelab/cowdelta/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-edition%202021-orange.svg)](https://www.rust-lang.org)
+[![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macos-lightgrey.svg)](#requirements)
+
 Block-level file diff tool for copy-on-write (CoW) filesystems. Produces compact
 `.cowdelta` files that capture only the regions of a target file that differ
 from a base file, then reconstructs the target byte-for-byte on apply.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph create["cowdelta create"]
+        T[target.bin] -->|fiemap extents or<br/>content block compare| ENG{diff engine}
+        B[base.bin] --> ENG
+        ENG -->|Data + Hole ops| D[delta.cowdelta]
+    end
+
+    subgraph apply["cowdelta apply"]
+        D -->|clone base<br/>FICLONE or sparse copy| R[reconstructed.bin]
+        R -->|write Data ops<br/>punch Hole ops| OUT[target.bin ✓]
+    end
+
+    create ==> apply
+```
+
+A `.cowdelta` file stores only what changed. Unchanged regions are never
+copied — on apply they come from the base file (reflinked when possible).
+
+```
+target.bin   ████████████████████████████████  1.0 MiB
+base.bin     ████████████████████████████████  1.0 MiB   (reflinked copy)
+
+changed:     ░░░░░░░░████░░░░░░░░░░░░░░░░░░░      8 KiB Data op
+punch hole:  ░░░░████████████░░░░░░░░░░░░░░░     64 KiB Hole op
+
+=> delta.cowdelta ≈ 72 KiB payload + small header   (~7% of target)
+```
 
 ## Features
 
