@@ -41,6 +41,9 @@ pub enum CowDeltaError {
 
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+
+    #[error("source file '{0}' was modified while the diff was being created; retry")]
+    SourceModified(PathBuf),
 }
 
 pub type Result<T> = std::result::Result<T, CowDeltaError>;

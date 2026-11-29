@@ -7,7 +7,7 @@ mod fs_ops;
 use clap::{Parser, Subcommand, ValueEnum};
 use diff::DiffStrategy;
 use engine::{apply_diff, create_diff, verify_diff, view_file, ApplyOptions, CreateOptions, VerifyOptions, ViewOptions};
-use format::CompressionKind;
+use format::{CompressionKind, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -61,7 +61,11 @@ enum Commands {
         mode: ModeArg,
         #[arg(long, value_enum, default_value_t = CompressionArg::None)]
         compress: CompressionArg,
-        #[arg(long, default_value_t = 4096)]
+        #[arg(
+            long,
+            default_value_t = 4096,
+            value_parser = clap::value_parser!(u32).range(MIN_BLOCK_SIZE as i64..=MAX_BLOCK_SIZE as i64)
+        )]
         block_size: u32,
         #[arg(long)]
         no_hash: bool,

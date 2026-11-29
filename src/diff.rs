@@ -1,5 +1,5 @@
 use crate::error::{io_ctx, CowDeltaError, Result};
-use crate::format::DiffOp;
+use crate::format::{DiffOp, MIN_BLOCK_SIZE};
 use crate::fs_ops::{read_exact_at_retry, same_filesystem, sync_file};
 use fiemap::{FiemapExtent, FiemapExtentFlags, FiemapExtentFlags as Flags};
 use std::fs::File;
@@ -378,7 +378,7 @@ fn compute_content_ops(
     base: Option<(&File, u64)>,
     block_size: u32,
 ) -> Result<Vec<DiffOp>> {
-    let bsize = block_size.max(512) as usize;
+    let bsize = block_size.max(MIN_BLOCK_SIZE) as usize;
     let mut t_buf = vec![0u8; bsize];
     let mut b_buf = vec![0u8; bsize];
     let mut ops = Vec::new();

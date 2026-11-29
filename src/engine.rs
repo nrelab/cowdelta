@@ -2,14 +2,15 @@ use crate::diff::{compute_diff_ops, DiffStrategy};
 use crate::error::{io_ctx, CowDeltaError, Result};
 use crate::format::{
     format_size, hex_hash, is_cowdelta_file, CowDeltaHeader, CompressionKind, DiffOp, RangeKind,
+    MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
 };
 use crate::fs_ops::{
     clone_or_copy_base, copy_range_resilient, hash_file, punch_hole_or_zero, read_exact_at_retry,
 };
 use serde::Serialize;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::FileExt;
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
@@ -49,19 +50,54 @@ pub struct ViewOptions {
     pub json: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: i64,
+    ctime: i64,
+}
+
+fn file_stamp(path: &Path) -> Result<FileStamp> {
+    let md = std::fs::metadata(path).map_err(|e| io_ctx(path, e))?;
+    Ok(FileStamp {
+        dev: md.dev(),
+        ino: md.ino(),
+        size: md.len(),
+        mtime: md.mtime(),
+        ctime: md.ctime(),
+    })
+}
+
+fn check_unmodified(path: &Path, before: FileStamp) -> Result<()> {
+    if file_stamp(path)? != before {
+        return Err(CowDeltaError::SourceModified(path.to_path_buf()));
+    }
+    Ok(())
+}
+
 pub fn create_diff(opts: CreateOptions) -> Result<()> {
+    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&opts.block_size) {
+        return Err(CowDeltaError::InvalidArgument(format!(
+            "block size {} outside supported range {}..={}",
+            opts.block_size, MIN_BLOCK_SIZE, MAX_BLOCK_SIZE
+        )));
+    }
     if !opts.dry_run && opts.output.exists() && !opts.force {
         return Err(CowDeltaError::TargetExists(opts.output));
     }
 
     let target_file = File::open(&opts.target).map_err(|e| io_ctx(&opts.target, e))?;
     let target_size = target_file.metadata().map_err(|e| io_ctx(&opts.target, e))?.len();
+    let target_stamp = file_stamp(&opts.target)?;
 
     let base_opened = match &opts.base {
         Some(base_path) => {
             let f = File::open(base_path).map_err(|e| io_ctx(base_path, e))?;
             let len = f.metadata().map_err(|e| io_ctx(base_path, e))?.len();
-            Some((f, base_path.as_path(), len))
+            let stamp = file_stamp(base_path)?;
+            Some((f, base_path.as_path(), len, stamp))
         }
         None => None,
     };
@@ -70,7 +106,7 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
         &target_file,
         &opts.target,
         target_size,
-        base_opened.as_ref().map(|(f, p, l)| (f, *p, *l)),
+        base_opened.as_ref().map(|(f, p, l, _)| (f, *p, *l)),
         opts.strategy,
         opts.block_size,
     )?;
@@ -104,7 +140,7 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
 
     let base_hash = if opts.compute_hashes {
         match &base_opened {
-            Some((bf, _, blen)) => Some(hash_file(bf, *blen)?),
+            Some((bf, _, blen, _)) => Some(hash_file(bf, *blen)?),
             None => None,
         }
     } else {
@@ -127,7 +163,7 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
         opts.compression,
         opts.block_size,
         target_size,
-        base_opened.as_ref().map(|(_, _, l)| *l),
+        base_opened.as_ref().map(|(_, _, l, _)| *l),
         base_hash,
         target_hash,
         placeholder_payload_hash,
@@ -158,12 +194,42 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
         header.write_padded(tmp.as_file_mut())?;
     }
 
+    check_unmodified(&opts.target, target_stamp)?;
+    if let Some((_, bp, _, bs)) = &base_opened {
+        check_unmodified(bp, *bs)?;
+    }
+
     tmp.as_file().sync_all()?;
-    tmp.persist(&opts.output)
-        .map_err(|e| io_ctx(&opts.output, e.error))?;
+    persist_output(tmp, &opts.output, opts.force)?;
 
     println!("Created cowdelta diff at {}", opts.output.display());
     Ok(())
+}
+
+fn persist_output(tmp: NamedTempFile, dest: &Path, force: bool) -> Result<()> {
+    let res = if force {
+        tmp.persist(dest)
+    } else {
+        tmp.persist_noclobber(dest)
+    };
+    match res {
+        Ok(_) => {
+            sync_parent_dir(dest);
+            Ok(())
+        }
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {
+            Err(CowDeltaError::TargetExists(dest.to_path_buf()))
+        }
+        Err(e) => Err(io_ctx(dest, e.error)),
+    }
+}
+
+fn sync_parent_dir(dest: &Path) {
+    if let Some(dir) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(dir_file) = File::open(dir) {
+            let _ = dir_file.sync_all();
+        }
+    }
 }
 
 fn write_payload(
@@ -331,8 +397,7 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
     }
 
     tmp.as_file().sync_all()?;
-    tmp.persist(&opts.target)
-        .map_err(|e| io_ctx(&opts.target, e.error))?;
+    persist_output(tmp, &opts.target, opts.force)?;
 
     println!("Applied {} -> {}", opts.input.display(), opts.target.display());
     Ok(())
@@ -431,6 +496,19 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
         seen += want as u64;
     }
 
+    let mut probe = [0u8; 1];
+    match reader.read(&mut probe) {
+        Ok(0) => {}
+        Ok(_) => {
+            return Err(CowDeltaError::InvalidFormat(
+                "trailing data after payload".into(),
+            ))
+        }
+        Err(e) => return Err(e.into()),
+    }
+
+    let mut checks_performed: Vec<&str> = Vec::new();
+
     if let Some(expected_payload) = header.payload_hash {
         let actual = *hasher.finalize().as_bytes();
         if actual != expected_payload {
@@ -440,6 +518,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
                 actual: hex_hash(&actual),
             });
         }
+        checks_performed.push("payload hash");
     }
 
     if let Some(base_path) = &opts.base {
@@ -462,6 +541,7 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
                     actual: hex_hash(&actual),
                 });
             }
+            checks_performed.push("base hash");
         }
     }
 
@@ -486,14 +566,22 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
                     actual: hex_hash(&actual),
                 });
             }
+            checks_performed.push("target hash");
         }
     }
 
-    println!(
-        "Verification OK: v{} cowdelta ({} payload verified)",
-        header.version,
-        format_size(expected_data_len)
-    );
+    if checks_performed.is_empty() {
+        println!(
+            "Verification OK: v{} cowdelta (payload decoded; no checksum hashes stored)",
+            header.version
+        );
+    } else {
+        println!(
+            "Verification OK: v{} cowdelta ({} verified)",
+            header.version,
+            checks_performed.join(", ")
+        );
+    }
     Ok(())
 }
 

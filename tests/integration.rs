@@ -305,3 +305,316 @@ fn libc_ioctl_clone(dst: i32, src: i32) -> i32 {
     unsafe { nix::libc::ioctl(dst, FICLONE as _, src) }
 }
 
+
+#[derive(serde::Serialize)]
+#[allow(dead_code)]
+enum TestRangeKind {
+    Data,
+    Hole,
+}
+
+#[derive(serde::Serialize)]
+struct TestOp {
+    kind: TestRangeKind,
+    logical_offset: u64,
+    length: u64,
+}
+
+#[derive(serde::Serialize)]
+#[allow(dead_code)]
+enum TestCompression {
+    None,
+    Zstd,
+}
+
+#[derive(serde::Serialize)]
+struct TestHeader {
+    magic: [u8; 8],
+    version: u16,
+    compression: TestCompression,
+    block_size: u32,
+    target_size: u64,
+    base_size: Option<u64>,
+    base_hash: Option<[u8; 32]>,
+    target_hash: Option<[u8; 32]>,
+    payload_hash: Option<[u8; 32]>,
+    ops: Vec<TestOp>,
+}
+
+fn fake_v2_delta(path: &Path, target_size: u64, ops: Vec<TestOp>, payload: &[u8]) {
+    let header = TestHeader {
+        magic: *b"COWDv2\0\0",
+        version: 2,
+        compression: TestCompression::None,
+        block_size: 4096,
+        target_size,
+        base_size: None,
+        base_hash: None,
+        target_hash: None,
+        payload_hash: None,
+        ops,
+    };
+    let mut bytes = bincode::serialize(&header).unwrap();
+    let pad = (4096 - bytes.len() % 4096) % 4096;
+    bytes.resize(bytes.len() + pad, 0);
+    bytes.extend_from_slice(payload);
+    write_file(path, &bytes);
+}
+
+fn data_op(offset: u64, length: u64) -> TestOp {
+    TestOp {
+        kind: TestRangeKind::Data,
+        logical_offset: offset,
+        length,
+    }
+}
+
+fn run_expect_fail(cmd: &mut Command) -> String {
+    let out = cmd.output().unwrap();
+    assert!(
+        !out.status.success(),
+        "command unexpectedly succeeded: {:?}\nstdout: {}",
+        cmd,
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+#[test]
+fn apply_rejects_op_beyond_target_size() {
+    let dir = tmpdir("badop-range");
+    let diff = dir.join("bad.cowdelta");
+    let applied = dir.join("a.bin");
+
+    fake_v2_delta(&diff, 4096, vec![data_op(0, 8192)], &[]);
+
+    let err = run_expect_fail(cowdelta_bin().args([
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
+    ]));
+    assert!(err.contains("invalid cowdelta format"), "stderr: {err}");
+    assert!(!applied.exists());
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn apply_rejects_overflowing_op_range() {
+    let dir = tmpdir("badop-overflow");
+    let diff = dir.join("bad.cowdelta");
+    let applied = dir.join("a.bin");
+
+    fake_v2_delta(&diff, u64::MAX, vec![data_op(u64::MAX - 4, 100)], &[]);
+
+    let err = run_expect_fail(cowdelta_bin().args([
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
+    ]));
+    assert!(err.contains("invalid cowdelta format"), "stderr: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn apply_rejects_overlapping_ops() {
+    let dir = tmpdir("badop-overlap");
+    let diff = dir.join("bad.cowdelta");
+    let applied = dir.join("a.bin");
+
+    fake_v2_delta(
+        &diff,
+        4096,
+        vec![data_op(0, 100), data_op(50, 100)],
+        &[0u8; 200],
+    );
+
+    let err = run_expect_fail(cowdelta_bin().args([
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
+    ]));
+    assert!(err.contains("overlap"), "stderr: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn apply_rejects_zero_length_op() {
+    let dir = tmpdir("badop-zero");
+    let diff = dir.join("bad.cowdelta");
+    let applied = dir.join("a.bin");
+
+    fake_v2_delta(&diff, 4096, vec![data_op(0, 0)], &[]);
+
+    let err = run_expect_fail(cowdelta_bin().args([
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
+    ]));
+    assert!(err.contains("invalid cowdelta format"), "stderr: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn apply_rejects_absurd_ops_count_without_hanging() {
+    let dir = tmpdir("badop-count");
+    let diff = dir.join("bad.cowdelta");
+    let applied = dir.join("a.bin");
+
+    fake_v2_delta(&diff, 4096, vec![data_op(0, 16)], &[0u8; 16]);
+
+    // Patch the ops Vec length prefix (u64 LE) to u64::MAX. With one op the
+    // length field sits 8 + 20 bytes before the end of the serialized header,
+    // which is inside the 4096-byte padded region; locate it via the op bytes.
+    let mut bytes = fs::read(&diff).unwrap();
+    // Serialized op = kind u32 (0) + offset u64 + length u64 = 20 bytes.
+    // Find the trailing op pattern: 00 00 00 00 | 00*8 | 10 00 00 00 00 00 00 00
+    let needle_tail: [u8; 8] = 16u64.to_le_bytes();
+    let pos = bytes
+        .windows(20)
+        .rposition(|w| w[..8] == [0, 0, 0, 0, 0, 0, 0, 0] && w[12..20] == needle_tail)
+        .expect("op pattern not found");
+    // ops length field is 8 bytes before the first op element
+    let len_pos = pos - 8;
+    bytes[len_pos..len_pos + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    write_file(&diff, &bytes);
+
+    let err = run_expect_fail(cowdelta_bin().args([
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
+    ]));
+    assert!(!err.is_empty());
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_reports_no_checksum_when_hashes_absent() {
+    let dir = tmpdir("verify-nohash");
+    let target = dir.join("t.bin");
+    let diff = dir.join("d.cowdelta");
+
+    write_file(&target, &pattern(8192, 21));
+    run_ok(cowdelta_bin().args([
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ]));
+
+    let out = cowdelta_bin()
+        .args(["verify", diff.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("no checksum hashes stored"), "stdout: {stdout}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_rejects_trailing_payload_bytes() {
+    let dir = tmpdir("verify-trailing");
+    let target = dir.join("t.bin");
+    let diff = dir.join("d.cowdelta");
+
+    write_file(&target, &pattern(8192, 33));
+    run_ok(cowdelta_bin().args([
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ]));
+
+    let mut bytes = fs::read(&diff).unwrap();
+    bytes.push(0xAB);
+    write_file(&diff, &bytes);
+
+    let err = run_expect_fail(cowdelta_bin().args(["verify", diff.to_str().unwrap()]));
+    assert!(err.contains("trailing data"), "stderr: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn create_rejects_out_of_range_block_size() {
+    let dir = tmpdir("blocksize");
+    let target = dir.join("t.bin");
+    let diff = dir.join("d.cowdelta");
+    write_file(&target, &pattern(4096, 1));
+
+    for bad in ["0", "100", "67108865", "4294967295"] {
+        let err = run_expect_fail(cowdelta_bin().args([
+            "create",
+            "--mode",
+            "content",
+            "--no-hash",
+            "--block-size",
+            bad,
+            diff.to_str().unwrap(),
+            target.to_str().unwrap(),
+        ]));
+        assert!(!err.is_empty(), "block-size {bad} unexpectedly accepted");
+    }
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[derive(serde::Serialize)]
+struct TestLegacyRange {
+    logical_offset: u64,
+    length: u64,
+}
+
+#[derive(serde::Serialize)]
+struct TestLegacyHeader {
+    magic: [u8; 8],
+    target_size: u64,
+    base_size: u64,
+    ranges: Vec<TestLegacyRange>,
+}
+
+#[test]
+fn legacy_v1_delta_applies_and_verifies() {
+    let dir = tmpdir("legacy-v1");
+    let target = dir.join("t.bin");
+    let diff = dir.join("legacy.cowdelta");
+    let applied = dir.join("a.bin");
+
+    let data = pattern(8192, 55);
+    write_file(&target, &data);
+
+    let header = TestLegacyHeader {
+        magic: *b"BDIFFv1\0",
+        target_size: 8192,
+        base_size: 0,
+        ranges: vec![
+            TestLegacyRange { logical_offset: 0, length: 4096 },
+            TestLegacyRange { logical_offset: 4096, length: 4096 },
+        ],
+    };
+    let mut bytes = bincode::serialize(&header).unwrap();
+    let pad = (4096 - bytes.len() % 4096) % 4096;
+    bytes.resize(bytes.len() + pad, 0);
+    bytes.extend_from_slice(&data);
+    write_file(&diff, &bytes);
+
+    run_ok(cowdelta_bin().args([
+        "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
+    ]));
+    assert_eq!(read_file(&applied), data);
+
+    let out = cowdelta_bin()
+        .args(["verify", diff.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("v1"));
+    fs::remove_dir_all(&dir).ok();
+}

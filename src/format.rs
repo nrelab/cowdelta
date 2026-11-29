@@ -7,6 +7,9 @@ pub const LEGACY_MAGIC_V1: &[u8; 8] = b"BDIFFv1\0";
 pub const MAGIC_V2: &[u8; 8] = b"COWDv2\0\0";
 pub const BLOCK_SIZE: usize = 4096;
 pub const MAX_OPS_LIMIT: usize = 10_000_000;
+const MAX_HEADER_BYTES: u64 = MAX_OPS_LIMIT as u64 * 32 + 4096;
+pub const MIN_BLOCK_SIZE: u32 = 512;
+pub const MAX_BLOCK_SIZE: u32 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RangeKind {
@@ -39,7 +42,7 @@ impl DiffOp {
     }
 
     pub fn end(&self) -> u64 {
-        self.logical_offset + self.length
+        self.logical_offset.saturating_add(self.length)
     }
 }
 
@@ -139,7 +142,7 @@ impl CowDeltaHeader {
         reader.read_exact(&mut magic)?;
         reader.seek(SeekFrom::Start(0))?;
 
-        let mut buf = BufReader::new(reader);
+        let mut buf = BufReader::new((&mut *reader).take(MAX_HEADER_BYTES));
         if &magic == MAGIC_V2 {
             let header: Self = bincode::deserialize_from(&mut buf)?;
             if header.magic != *MAGIC_V2 || header.version != 2 {
@@ -151,6 +154,7 @@ impl CowDeltaHeader {
                     header.ops.len()
                 )));
             }
+            validate_ops(&header.ops, header.target_size, true)?;
             let payload_offset = header.payload_offset()?;
             Ok((header, payload_offset))
         } else if &magic == LEGACY_MAGIC_V1 {
@@ -163,11 +167,12 @@ impl CowDeltaHeader {
             }
             let header_size = bincode::serialized_size(&v1)?;
             let payload_offset = align_up(header_size, BLOCK_SIZE as u64);
-            let ops = v1
+            let ops: Vec<DiffOp> = v1
                 .ranges
                 .into_iter()
                 .map(|r| DiffOp::data(r.logical_offset, r.length))
                 .collect();
+            validate_ops(&ops, v1.target_size, false)?;
 
             Ok((
                 Self {
@@ -190,6 +195,46 @@ impl CowDeltaHeader {
             ))
         }
     }
+}
+
+fn validate_ops(ops: &[DiffOp], target_size: u64, check_overlap: bool) -> Result<()> {
+    for (i, op) in ops.iter().enumerate() {
+        if op.length == 0 {
+            return Err(CowDeltaError::InvalidFormat(format!(
+                "op {i} has zero length"
+            )));
+        }
+        let end = op.logical_offset.checked_add(op.length).ok_or_else(|| {
+            CowDeltaError::InvalidFormat(format!(
+                "op {i} range overflows u64 (offset {}, length {})",
+                op.logical_offset, op.length
+            ))
+        })?;
+        if end > target_size {
+            return Err(CowDeltaError::InvalidFormat(format!(
+                "op {i} range [{}, {}) exceeds target_size {target_size}",
+                op.logical_offset, end
+            )));
+        }
+    }
+
+    if check_overlap && ops.len() > 1 {
+        let mut ranges: Vec<(u64, u64)> = ops
+            .iter()
+            .map(|o| (o.logical_offset, o.end()))
+            .collect();
+        ranges.sort_unstable();
+        for pair in ranges.windows(2) {
+            if pair[1].0 < pair[0].1 {
+                return Err(CowDeltaError::InvalidFormat(format!(
+                    "ops overlap at offset {:#x}",
+                    pair[1].0
+                )));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 pub fn is_cowdelta_file(reader: &mut (impl Read + Seek)) -> bool {
@@ -224,4 +269,49 @@ pub fn format_size(bytes: u64) -> String {
 
 pub fn hex_hash(hash: &[u8; 32]) -> String {
     hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zero_length_op() {
+        let ops = vec![DiffOp::data(0, 0)];
+        assert!(validate_ops(&ops, 4096, true).is_err());
+    }
+
+    #[test]
+    fn rejects_op_past_target_size() {
+        let ops = vec![DiffOp::data(4096, 1)];
+        assert!(validate_ops(&ops, 4096, true).is_err());
+    }
+
+    #[test]
+    fn rejects_offset_length_overflow() {
+        let ops = vec![DiffOp::data(u64::MAX - 4, 100)];
+        assert!(validate_ops(&ops, u64::MAX, true).is_err());
+    }
+
+    #[test]
+    fn rejects_overlapping_ops() {
+        let ops = vec![DiffOp::data(0, 100), DiffOp::hole(50, 100)];
+        assert!(validate_ops(&ops, 4096, true).is_err());
+    }
+
+    #[test]
+    fn allows_adjacent_and_hole_ops() {
+        let ops = vec![
+            DiffOp::data(0, 100),
+            DiffOp::hole(100, 200),
+            DiffOp::data(300, 100),
+        ];
+        assert!(validate_ops(&ops, 4096, true).is_ok());
+    }
+
+    #[test]
+    fn legacy_mode_skips_overlap_check() {
+        let ops = vec![DiffOp::data(0, 100), DiffOp::data(50, 100)];
+        assert!(validate_ops(&ops, 4096, false).is_ok());
+    }
 }

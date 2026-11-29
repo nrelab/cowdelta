@@ -96,6 +96,21 @@ cmp target.bin restored.bin               # identical
   FICLONE cloning; everything else transparently uses content diffing and
   sparse copies.
 
+## Limits and trust model
+
+- `--block-size` must be in `512..=67108864`; deltas are rejected if they
+  declare more than 10,000,000 operations or contain out-of-range, overlapping,
+  or malformed ops.
+- `verify` reports exactly which checks ran. Deltas created with `--no-hash`
+  store no checksums, so `verify` can only confirm the payload decodes cleanly
+  — it says so explicitly rather than claiming payload verification.
+- BLAKE3 hashes detect corruption, not tampering: anyone can produce a delta
+  with matching hashes. Treat hashes as integrity checks, not signatures.
+- Keep source files stable while running `create`; the tool checks file
+  metadata before and after and fails if a source changed mid-diff.
+- Applying without `--force` never overwrites an existing destination,
+  including one that appears between the initial check and the atomic rename.
+
 ## Development
 
 ```sh
