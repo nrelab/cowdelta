@@ -258,7 +258,7 @@ fn fiemap_mode_punched_hole_roundtrip() {
     // Reflink base -> target, then punch a hole and overwrite another region
     let src = File::open(&base).unwrap();
     let dst = File::create(&target).unwrap();
-    let rc = unsafe { libc_ioctl_clone(dst.as_raw_fd(), src.as_raw_fd()) };
+    let rc = libc_ioctl_clone(dst.as_raw_fd(), src.as_raw_fd());
     if rc != 0 {
         // FICLONE unsupported; copy instead (fiemap mode will still work, just no SHARED extents)
         drop(dst);
