@@ -5,7 +5,7 @@ edition = "2021"
 description = "Block-level file diff tool for copy-on-write filesystems"
 license = "MIT"
 repository = "https://github.com/nrelab/cowdelta"
-keywords = ["diff", "cow", "reflink", "btrfs", "xfs", "sparse"]
+keywords = ["cow", "reflink", "btrfs", "xfs", "sparse"]
 categories = ["command-line-utilities", "filesystem"]
 
 [dependencies]
