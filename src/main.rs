@@ -1,16 +1,11 @@
-mod diff;
-mod engine;
-mod error;
-mod format;
-mod fs_ops;
-
 use clap::{Parser, Subcommand, ValueEnum};
-use diff::DiffStrategy;
-use engine::{
+use cowdelta::diff::DiffStrategy;
+use cowdelta::engine::{
     apply_diff, create_diff, verify_diff, view_file, ApplyOptions, CreateOptions, VerifyOptions,
     ViewOptions,
 };
-use format::{CompressionKind, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE};
+use cowdelta::error;
+use cowdelta::format::{CompressionKind, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE};
 use std::path::PathBuf;
 
 #[derive(Parser)]

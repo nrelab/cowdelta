@@ -1,6 +1,6 @@
 # cowdelta
 
-[![CI](https://github.com/nrelab/cowdelta/actions/workflows/ci.yml/badge.svg)](https://github.com/nrelab/cowdelta/actions/workflows/ci.yml)
+[![CI](https://github.com/mdabdullah0636/cowdelta/actions/workflows/ci.yml/badge.svg)](https://github.com/mdabdullah0636/cowdelta/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-edition%202021-orange.svg)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macos-lightgrey.svg)](#requirements)
@@ -115,7 +115,12 @@ cmp target.bin restored.bin               # identical
 
 ```sh
 cargo test        # unit + integration tests
+cargo bench       # criterion benchmarks (diff strategies, header codec)
 cargo build --release
+
+# Coverage-guided fuzzing of the delta parser (requires cargo-fuzz + nightly)
+cargo install cargo-fuzz
+cargo +nightly fuzz run parse
 ```
 
 The fiemap end-to-end path (`fiemap_mode_punched_hole_roundtrip`) only runs on
