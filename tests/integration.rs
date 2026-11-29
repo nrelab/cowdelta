@@ -36,7 +36,9 @@ fn run_ok(cmd: &mut Command) {
 }
 
 fn pattern(len: usize, seed: u8) -> Vec<u8> {
-    (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
+    (0..len)
+        .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+        .collect()
 }
 
 #[test]
@@ -58,15 +60,27 @@ fn content_mode_roundtrip_with_base() {
     write_file(&target, &target_data);
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--base", base.to_str().unwrap(),
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--base",
+        base.to_str().unwrap(),
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
     run_ok(cowdelta_bin().args([
-        "apply", "--base", base.to_str().unwrap(),
-        diff.to_str().unwrap(), applied.to_str().unwrap(),
+        "apply",
+        "--base",
+        base.to_str().unwrap(),
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
     ]));
     run_ok(cowdelta_bin().args([
-        "verify", "--base", base.to_str().unwrap(), "--target", applied.to_str().unwrap(),
+        "verify",
+        "--base",
+        base.to_str().unwrap(),
+        "--target",
+        applied.to_str().unwrap(),
         diff.to_str().unwrap(),
     ]));
 
@@ -85,11 +99,18 @@ fn unaligned_size_roundtrip() {
     write_file(&target, &data);
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--no-hash",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
     run_ok(cowdelta_bin().args([
-        "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
     ]));
 
     assert_eq!(read_file(&applied), data);
@@ -111,11 +132,18 @@ fn sparse_zero_regions_become_holes() {
     drop(f);
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--no-hash",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
     run_ok(cowdelta_bin().args([
-        "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
     ]));
 
     let applied_data = read_file(&applied);
@@ -136,12 +164,21 @@ fn apply_refuses_existing_target_without_force() {
     write_file(&applied, b"pre-existing");
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--no-hash",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
 
     let out = cowdelta_bin()
-        .args(["apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap()])
+        .args([
+            "apply",
+            "--no-verify",
+            diff.to_str().unwrap(),
+            applied.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -163,14 +200,22 @@ fn wrong_base_is_rejected() {
     write_file(&target, &pattern(65536, 3));
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--base", base.to_str().unwrap(),
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--base",
+        base.to_str().unwrap(),
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
 
     let out = cowdelta_bin()
         .args([
-            "apply", "--base", wrong_base.to_str().unwrap(),
-            diff.to_str().unwrap(), applied.to_str().unwrap(),
+            "apply",
+            "--base",
+            wrong_base.to_str().unwrap(),
+            diff.to_str().unwrap(),
+            applied.to_str().unwrap(),
         ])
         .output()
         .unwrap();
@@ -187,8 +232,12 @@ fn view_detects_cowdelta_by_magic_and_json_works() {
 
     write_file(&target, &pattern(32768, 5));
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--no-hash",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
 
     // File has no .cowdelta extension requirement; magic detection should kick in.
@@ -215,12 +264,15 @@ fn zstd_compressed_roundtrip() {
 
     write_file(&target, &pattern(1 << 19, 11));
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "content", "--compress", "zstd",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "content",
+        "--compress",
+        "zstd",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
-    run_ok(cowdelta_bin().args([
-        "apply", diff.to_str().unwrap(), applied.to_str().unwrap(),
-    ]));
+    run_ok(cowdelta_bin().args(["apply", diff.to_str().unwrap(), applied.to_str().unwrap()]));
     assert_eq!(read_file(&applied), pattern(1 << 19, 11));
     fs::remove_dir_all(&dir).ok();
 }
@@ -233,8 +285,13 @@ fn dry_run_writes_nothing() {
     write_file(&target, &pattern(4096, 1));
 
     run_ok(cowdelta_bin().args([
-        "create", "--dry-run", "--mode", "content", "--no-hash",
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--dry-run",
+        "--mode",
+        "content",
+        "--no-hash",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
     assert!(!diff.exists());
     fs::remove_dir_all(&dir).ok();
@@ -243,8 +300,8 @@ fn dry_run_writes_nothing() {
 #[cfg(target_os = "linux")]
 #[test]
 fn fiemap_mode_punched_hole_roundtrip() {
-    use std::os::unix::io::AsRawFd;
     use std::os::unix::fs::FileExt;
+    use std::os::unix::io::AsRawFd;
 
     let dir = tmpdir("fiemap");
     let base = dir.join("base.bin");
@@ -287,12 +344,20 @@ fn fiemap_mode_punched_hole_roundtrip() {
     drop(f);
 
     run_ok(cowdelta_bin().args([
-        "create", "--mode", "auto", "--base", base.to_str().unwrap(),
-        diff.to_str().unwrap(), target.to_str().unwrap(),
+        "create",
+        "--mode",
+        "auto",
+        "--base",
+        base.to_str().unwrap(),
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
     ]));
     run_ok(cowdelta_bin().args([
-        "apply", "--base", base.to_str().unwrap(),
-        diff.to_str().unwrap(), applied.to_str().unwrap(),
+        "apply",
+        "--base",
+        base.to_str().unwrap(),
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
     ]));
 
     assert_eq!(read_file(&applied), read_file(&target));
@@ -304,7 +369,6 @@ fn libc_ioctl_clone(dst: i32, src: i32) -> i32 {
     const FICLONE: u64 = 0x4004_9409;
     unsafe { nix::libc::ioctl(dst, FICLONE as _, src) }
 }
-
 
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
@@ -514,7 +578,10 @@ fn verify_reports_no_checksum_when_hashes_absent() {
         .unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("no checksum hashes stored"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("no checksum hashes stored"),
+        "stdout: {stdout}"
+    );
     fs::remove_dir_all(&dir).ok();
 }
 
@@ -595,8 +662,14 @@ fn legacy_v1_delta_applies_and_verifies() {
         target_size: 8192,
         base_size: 0,
         ranges: vec![
-            TestLegacyRange { logical_offset: 0, length: 4096 },
-            TestLegacyRange { logical_offset: 4096, length: 4096 },
+            TestLegacyRange {
+                logical_offset: 0,
+                length: 4096,
+            },
+            TestLegacyRange {
+                logical_offset: 4096,
+                length: 4096,
+            },
         ],
     };
     let mut bytes = bincode::serialize(&header).unwrap();
@@ -606,7 +679,10 @@ fn legacy_v1_delta_applies_and_verifies() {
     write_file(&diff, &bytes);
 
     run_ok(cowdelta_bin().args([
-        "apply", "--no-verify", diff.to_str().unwrap(), applied.to_str().unwrap(),
+        "apply",
+        "--no-verify",
+        diff.to_str().unwrap(),
+        applied.to_str().unwrap(),
     ]));
     assert_eq!(read_file(&applied), data);
 
@@ -616,5 +692,65 @@ fn legacy_v1_delta_applies_and_verifies() {
         .unwrap();
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("v1"));
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn mutated_deltas_never_panic_verify() {
+    let dir = tmpdir("mutate");
+    let target = dir.join("t.bin");
+    let diff = dir.join("d.cowdelta");
+
+    write_file(&target, &pattern(1 << 16, 7));
+    run_ok(cowdelta_bin().args([
+        "create",
+        "--mode",
+        "content",
+        diff.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ]));
+
+    let original = fs::read(&diff).unwrap();
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+
+    for i in 0..300 {
+        let mut bytes = original.clone();
+        match next() % 4 {
+            0 => {
+                let pos = (next() as usize) % bytes.len().min(4096);
+                bytes[pos] ^= (next() as u8) | 1;
+            }
+            1 => {
+                let len = 1 + (next() as usize) % bytes.len();
+                bytes.truncate(len);
+            }
+            2 => {
+                let pos = 4096 + (next() as usize) % (bytes.len() - 4096);
+                bytes[pos] ^= (next() as u8) | 1;
+            }
+            _ => {
+                let extra = (next() as usize % 64) + 1;
+                bytes.extend_from_slice(&[0xAB; 64][..extra]);
+            }
+        }
+        write_file(&diff, &bytes);
+
+        let out = cowdelta_bin()
+            .args(["verify", diff.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_ne!(
+            out.status.code(),
+            Some(101),
+            "verify panicked on mutation {i}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     fs::remove_dir_all(&dir).ok();
 }

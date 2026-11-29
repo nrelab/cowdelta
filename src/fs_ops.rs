@@ -202,7 +202,11 @@ pub fn read_at_retry(file: &File, buf: &mut [u8], offset: u64) -> std::io::Resul
     }
 }
 
-pub fn read_exact_at_retry(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+pub fn read_exact_at_retry(
+    file: &File,
+    mut buf: &mut [u8],
+    mut offset: u64,
+) -> std::io::Result<()> {
     while !buf.is_empty() {
         let n = read_at_retry(file, buf, offset)?;
         if n == 0 {

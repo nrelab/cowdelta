@@ -6,7 +6,10 @@ mod fs_ops;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use diff::DiffStrategy;
-use engine::{apply_diff, create_diff, verify_diff, view_file, ApplyOptions, CreateOptions, VerifyOptions, ViewOptions};
+use engine::{
+    apply_diff, create_diff, verify_diff, view_file, ApplyOptions, CreateOptions, VerifyOptions,
+    ViewOptions,
+};
 use format::{CompressionKind, MAX_BLOCK_SIZE, MIN_BLOCK_SIZE};
 use std::path::PathBuf;
 
@@ -109,8 +112,9 @@ enum Commands {
 
 fn parse_hex_offset(s: &str) -> error::Result<u64> {
     let cleaned = s.trim_start_matches("0x").trim_start_matches("0X");
-    u64::from_str_radix(cleaned, 16)
-        .map_err(|e| error::CowDeltaError::InvalidArgument(format!("invalid hex offset '{s}': {e}")))
+    u64::from_str_radix(cleaned, 16).map_err(|e| {
+        error::CowDeltaError::InvalidArgument(format!("invalid hex offset '{s}': {e}"))
+    })
 }
 
 fn main() {

@@ -219,10 +219,7 @@ fn validate_ops(ops: &[DiffOp], target_size: u64, check_overlap: bool) -> Result
     }
 
     if check_overlap && ops.len() > 1 {
-        let mut ranges: Vec<(u64, u64)> = ops
-            .iter()
-            .map(|o| (o.logical_offset, o.end()))
-            .collect();
+        let mut ranges: Vec<(u64, u64)> = ops.iter().map(|o| (o.logical_offset, o.end())).collect();
         ranges.sort_unstable();
         for pair in ranges.windows(2) {
             if pair[1].0 < pair[0].1 {

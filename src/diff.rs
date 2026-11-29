@@ -65,7 +65,12 @@ pub fn compute_diff_ops(
 
     match strategy {
         DiffStrategy::Content => {
-            let ops = compute_content_ops(target, target_size, base.map(|(f, _, s)| (f, s)), block_size)?;
+            let ops = compute_content_ops(
+                target,
+                target_size,
+                base.map(|(f, _, s)| (f, s)),
+                block_size,
+            )?;
             Ok(DiffPlan {
                 ops,
                 strategy_used: UsedStrategy::Content,
@@ -146,7 +151,10 @@ fn try_fiemap_auto(
             return Ok(None);
         }
         // If no extents are SHARED at all, content-diffing can still deduplicate identical blocks
-        if !target_raw.iter().any(|e| e.fe_flags.contains(Flags::SHARED)) {
+        if !target_raw
+            .iter()
+            .any(|e| e.fe_flags.contains(Flags::SHARED))
+        {
             return Ok(None);
         }
         Some(ext)
@@ -225,8 +233,14 @@ fn validate_extents(extents: &[FiemapExtent], path: &Path) -> Result<()> {
         (Flags::DELALLOC, "pending delayed allocations (DELALLOC)"),
         (Flags::NOT_ALIGNED, "unaligned extent (NOT_ALIGNED)"),
         (Flags::UNKNOWN, "unknown physical data location (UNKNOWN)"),
-        (Flags::ENCODED, "encoded/compressed extent not supported (ENCODED)"),
-        (Flags::DATA_ENCRYPTED, "encrypted extent not supported (DATA_ENCRYPTED)"),
+        (
+            Flags::ENCODED,
+            "encoded/compressed extent not supported (ENCODED)",
+        ),
+        (
+            Flags::DATA_ENCRYPTED,
+            "encrypted extent not supported (DATA_ENCRYPTED)",
+        ),
     ];
 
     for extent in extents {
@@ -352,10 +366,7 @@ pub fn diff_extent_maps(
     coalesce_ops(ops)
 }
 
-fn clamp_and_filter_data_extents(
-    extents: Vec<ExtentInfo>,
-    max_size: u64,
-) -> Vec<ExtentInfo> {
+fn clamp_and_filter_data_extents(extents: Vec<ExtentInfo>, max_size: u64) -> Vec<ExtentInfo> {
     let mut out: Vec<ExtentInfo> = extents
         .into_iter()
         .filter(|e| !e.flags.contains(Flags::UNWRITTEN))
@@ -449,7 +460,11 @@ mod tests {
             logical,
             physical,
             length,
-            flags: if shared { Flags::SHARED } else { Flags::empty() },
+            flags: if shared {
+                Flags::SHARED
+            } else {
+                Flags::empty()
+            },
         }
     }
 

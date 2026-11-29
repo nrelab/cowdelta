@@ -1,7 +1,7 @@
 use crate::diff::{compute_diff_ops, DiffStrategy};
 use crate::error::{io_ctx, CowDeltaError, Result};
 use crate::format::{
-    format_size, hex_hash, is_cowdelta_file, CowDeltaHeader, CompressionKind, DiffOp, RangeKind,
+    format_size, hex_hash, is_cowdelta_file, CompressionKind, CowDeltaHeader, DiffOp, RangeKind,
     MAX_BLOCK_SIZE, MIN_BLOCK_SIZE,
 };
 use crate::fs_ops::{
@@ -89,7 +89,10 @@ pub fn create_diff(opts: CreateOptions) -> Result<()> {
     }
 
     let target_file = File::open(&opts.target).map_err(|e| io_ctx(&opts.target, e))?;
-    let target_size = target_file.metadata().map_err(|e| io_ctx(&opts.target, e))?.len();
+    let target_size = target_file
+        .metadata()
+        .map_err(|e| io_ctx(&opts.target, e))?
+        .len();
     let target_stamp = file_stamp(&opts.target)?;
 
     let base_opened = match &opts.base {
@@ -309,7 +312,10 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
 
     if let Some(base_path) = &opts.base {
         let base_file = File::open(base_path).map_err(|e| io_ctx(base_path, e))?;
-        let actual_len = base_file.metadata().map_err(|e| io_ctx(base_path, e))?.len();
+        let actual_len = base_file
+            .metadata()
+            .map_err(|e| io_ctx(base_path, e))?
+            .len();
         if let Some(expected_len) = header.base_size {
             if actual_len != expected_len {
                 return Err(CowDeltaError::BaseSizeMismatch {
@@ -352,14 +358,21 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
 
     if let Some(base_path) = &opts.base {
         let base_file = File::open(base_path).map_err(|e| io_ctx(base_path, e))?;
-        let base_len = base_file.metadata().map_err(|e| io_ctx(base_path, e))?.len();
+        let base_len = base_file
+            .metadata()
+            .map_err(|e| io_ctx(base_path, e))?
+            .len();
         let reflinked = clone_or_copy_base(&base_file, tmp.as_file(), base_len)?;
         if base_len != header.target_size {
             tmp.as_file().set_len(header.target_size)?;
         }
         println!(
             "Initialized target from base ({})",
-            if reflinked { "FICLONE reflink" } else { "sparse copy" }
+            if reflinked {
+                "FICLONE reflink"
+            } else {
+                "sparse copy"
+            }
         );
     } else {
         tmp.as_file().set_len(header.target_size)?;
@@ -399,7 +412,11 @@ pub fn apply_diff(opts: ApplyOptions) -> Result<()> {
     tmp.as_file().sync_all()?;
     persist_output(tmp, &opts.target, opts.force)?;
 
-    println!("Applied {} -> {}", opts.input.display(), opts.target.display());
+    println!(
+        "Applied {} -> {}",
+        opts.input.display(),
+        opts.target.display()
+    );
     Ok(())
 }
 
@@ -486,7 +503,9 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
 
     let mut reader: Box<dyn Read> = match header.compression {
         CompressionKind::None => Box::new(BufReader::with_capacity(STREAM_BUF_SIZE, &mut diff_in)),
-        CompressionKind::Zstd => Box::new(zstd::stream::Decoder::new(BufReader::new(&mut diff_in))?),
+        CompressionKind::Zstd => {
+            Box::new(zstd::stream::Decoder::new(BufReader::new(&mut diff_in))?)
+        }
     };
 
     while seen < expected_data_len {
@@ -523,7 +542,10 @@ pub fn verify_diff(opts: VerifyOptions) -> Result<()> {
 
     if let Some(base_path) = &opts.base {
         let base_file = File::open(base_path).map_err(|e| io_ctx(base_path, e))?;
-        let base_len = base_file.metadata().map_err(|e| io_ctx(base_path, e))?.len();
+        let base_len = base_file
+            .metadata()
+            .map_err(|e| io_ctx(base_path, e))?
+            .len();
         if let Some(expected_len) = header.base_size {
             if base_len != expected_len {
                 return Err(CowDeltaError::BaseSizeMismatch {
