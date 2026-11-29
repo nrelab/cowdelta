@@ -4,6 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-edition%202021-orange.svg)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macos-lightgrey.svg)](#requirements)
+[![version](https://img.shields.io/crates/v/cowdelta.svg)](https://crates.io/crates/cowdelta) | [docs.rs](https://docs.rs/cowdelta)
 
 Block-level file diff tool for copy-on-write (CoW) filesystems. Produces compact
 `.cowdelta` files that capture only the regions of a target file that differ
