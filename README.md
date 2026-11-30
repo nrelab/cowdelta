@@ -111,6 +111,9 @@ cmp target.bin restored.bin               # identical
 - Applying without `--force` never overwrites an existing destination,
   including one that appears between the initial check and the atomic rename.
 
+See [docs/FORMAT.md](docs/FORMAT.md) for the binary format specification and
+reader invariants.
+
 ## Development
 
 ```sh
